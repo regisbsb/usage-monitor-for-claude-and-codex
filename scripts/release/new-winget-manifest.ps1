@@ -3,13 +3,14 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
-    [ValidatePattern('^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z')]
+    [ValidatePattern('\A(?:0|[1-9][0-9]{0,4})(?:\.(?:0|[1-9][0-9]{0,4})){2}\z')]
     [string] $Version,
     [string] $OutputDir = (Join-Path $PSScriptRoot '../../build/winget'),
     [switch] $Submit
 )
 
 $ErrorActionPreference = 'Stop'
+if ($Version.Split('.') | Where-Object { [int] $_ -gt 65535 }) { throw 'Invalid Windows version.' }
 $repo = 'regisbsb/usage-monitor-for-claude-and-codex'
 $url = "https://github.com/$repo"
 $tag = "v$Version"
@@ -17,6 +18,7 @@ $name = 'UsageMonitorForClaudeAndCodex-Setup.exe'
 $installerUrl = "$url/releases/download/$tag/$name"
 $id = 'regisbsb.UsageMonitorForClaudeAndCodex'
 $productCode = 'UsageMonitorForClaudeAndCodex_is1'
+$schema = '1.28.0'
 
 $metadata = gh release view $tag --repo $repo --json tagName,isDraft,isPrerelease,isImmutable,assets
 if ($LASTEXITCODE -ne 0) { throw "Cannot read release $tag." }
@@ -35,9 +37,13 @@ try {
     gh release download $tag --repo $repo --pattern $name --dir $download.FullName
     if ($LASTEXITCODE -ne 0) { throw "Cannot download the $tag installer." }
     $digest = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash
-    if ($assets[0].digest -ne "sha256:$digest") { throw 'Installer digest differs from GitHub release metadata.' }
+    $file = Get-Item -LiteralPath $installer
+    if ($assets[0].digest -ne "sha256:$digest" -or $assets[0].size -ne $file.Length) { throw 'Installer differs from GitHub release metadata.' }
     gh release verify-asset $tag $installer --repo $repo
     if ($LASTEXITCODE -ne 0) { throw 'GitHub release attestation verification failed.' }
+    if ($file.VersionInfo.FileVersionRaw -ne [version] "$Version.0" -or $file.VersionInfo.ProductVersionRaw -ne [version] "$Version.0") {
+        throw "Windows installer version does not match $tag."
+    }
 }
 finally {
     if (Test-Path -LiteralPath $installer -PathType Leaf) { Remove-Item -LiteralPath $installer }
@@ -52,17 +58,17 @@ if (Get-ChildItem -LiteralPath $directory -Force | Where-Object { $_.Name -notin
 }
 
 @"
-# yaml-language-server: `$schema=https://aka.ms/winget-manifest.version.1.12.0.schema.json
+# yaml-language-server: `$schema=https://aka.ms/winget-manifest.version.$schema.schema.json
 
 PackageIdentifier: $id
 PackageVersion: $Version
 DefaultLocale: en-US
 ManifestType: version
-ManifestVersion: 1.12.0
+ManifestVersion: $schema
 "@ | Set-Content -LiteralPath (Join-Path $directory "$id.yaml") -Encoding utf8
 
 @"
-# yaml-language-server: `$schema=https://aka.ms/winget-manifest.installer.1.12.0.schema.json
+# yaml-language-server: `$schema=https://aka.ms/winget-manifest.installer.$schema.schema.json
 
 PackageIdentifier: $id
 PackageVersion: $Version
@@ -79,11 +85,11 @@ Installers:
   InstallerUrl: $installerUrl
   InstallerSha256: $digest
 ManifestType: installer
-ManifestVersion: 1.12.0
+ManifestVersion: $schema
 "@ | Set-Content -LiteralPath (Join-Path $directory "$id.installer.yaml") -Encoding utf8
 
 @"
-# yaml-language-server: `$schema=https://aka.ms/winget-manifest.defaultLocale.1.12.0.schema.json
+# yaml-language-server: `$schema=https://aka.ms/winget-manifest.defaultLocale.$schema.schema.json
 
 PackageIdentifier: $id
 PackageVersion: $Version
@@ -99,7 +105,7 @@ PrivacyUrl: $url/blob/$tag/PRIVACY.md
 ShortDescription: Monitor Claude and Codex usage with two independent Windows system tray icons.
 ReleaseNotesUrl: $url/releases/tag/$tag
 ManifestType: defaultLocale
-ManifestVersion: 1.12.0
+ManifestVersion: $schema
 "@ | Set-Content -LiteralPath (Join-Path $directory "$id.locale.en-US.yaml") -Encoding utf8
 
 winget validate --manifest $directory --disable-interactivity

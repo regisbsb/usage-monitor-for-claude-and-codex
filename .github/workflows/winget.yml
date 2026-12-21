@@ -1,0 +1,74 @@
+name: WinGet
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - '.github/workflows/winget.yml'
+      - 'scripts/release/*winget*.ps1'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published stable tag (defaults to the latest release)
+        required: false
+        type: string
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    if: github.repository == 'regisbsb/usage-monitor-for-claude-and-codex'
+    runs-on: windows-2025
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.package.outputs.version }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare WinGet on the disposable runner
+        shell: powershell
+        run: ./scripts/release/ensure-winget.ps1
+      - name: Verify the published release and generate manifests
+        id: package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $repo = "repos/$env:GITHUB_REPOSITORY"
+          $tag = $env:RELEASE_TAG
+          if (-not $tag) { $tag = gh api "$repo/releases/latest" --jq '.tag_name' }
+          if ($tag -cnotmatch '\Av(?:0|[1-9][0-9]{0,4})(?:\.(?:0|[1-9][0-9]{0,4})){2}\z') { throw 'Expected vX.Y.Z.' }
+          $version = $tag.Substring(1)
+          ./scripts/release/new-winget-manifest.ps1 -Version $version
+          $history = gh api "$repo/releases?per_page=100" --paginate --jq '.[] | select(.immutable and (.draft or .prerelease | not)) | .tag_name'
+          $previous = $history | Where-Object { $_ -cmatch '^v\d+\.\d+\.\d+$' } |
+            ForEach-Object { [version] $_.Substring(1) } | Where-Object { $_ -lt [version] $version } |
+            Sort-Object -Descending | Select-Object -First 1
+          if (-not $previous) { throw "Missing previous immutable installer for $tag." }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "previous=$previous" >> $env:GITHUB_OUTPUT
+          "directory=build/winget/manifests/r/regisbsb/UsageMonitorForClaudeAndCodex/$version" >> $env:GITHUB_OUTPUT
+      - name: Test WinGet installation, direct Setup upgrade and uninstall
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.package.outputs.version }}
+          PREVIOUS: ${{ steps.package.outputs.previous }}
+          MANIFEST: ${{ steps.package.outputs.directory }}
+        run: ./scripts/release/test-winget-install.ps1 -ManifestDir $env:MANIFEST -Version $env:VERSION -PreviousVersion $env:PREVIOUS
+      - name: Retain the validated manifest set
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: winget-${{ steps.package.outputs.version }}-${{ github.run_attempt }}
+          path: ${{ steps.package.outputs.directory }}/*.yaml
+          if-no-files-found: error
+          retention-days: 14
