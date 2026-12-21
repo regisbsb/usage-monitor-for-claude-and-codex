@@ -12,9 +12,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or
-    $env:RUNNER_OS -cne 'Windows' -or $env:ImageOS -cne 'win25') {
-    throw 'WinGet installation tests require a disposable GitHub-hosted windows-2025 runner.'
+if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows') {
+    throw 'WinGet installation tests require a disposable GitHub-hosted Windows runner.'
 }
 if ($PreviousVersion -and [version] $PreviousVersion -ge [version] $Version) {
     throw 'The direct installation must be older than the WinGet candidate.'
