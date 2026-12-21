@@ -78,8 +78,28 @@ function Assert-PreservedFiles {
 }
 
 function Invoke-Manifest([string] $Operation) {
-    winget $Operation --manifest $ManifestDir --scope user --silent --disable-interactivity --accept-source-agreements
-    if ($LASTEXITCODE -ne 0) { throw "WinGet $Operation failed with exit code $LASTEXITCODE." }
+    Write-Host "Starting WinGet $Operation."
+    $arguments = @($Operation, '--manifest', (Resolve-Path -LiteralPath $ManifestDir).Path, '--scope', 'user', '--silent',
+        '--disable-interactivity', '--accept-source-agreements')
+    $setupLog = Join-Path $env:RUNNER_TEMP "setup-$Operation.log"
+    if ($Operation -ne 'uninstall') { $arguments += '--log', $setupLog }
+    $start = [Diagnostics.ProcessStartInfo]::new('winget.exe')
+    foreach ($argument in $arguments) { $start.ArgumentList.Add($argument) }
+    $process = [Diagnostics.Process]::Start($start)
+    if (-not $process.WaitForExit(120000)) {
+        Get-Process | Where-Object { $_.MainWindowTitle -or $_.Name -match 'winget|UsageMonitor|setup|smartscreen|unins000|consent' } |
+            Select-Object Name, Id, MainWindowTitle | Format-Table | Out-Host
+        Get-CimInstance Win32_Process -Filter "Name LIKE '%UsageMonitor%' OR Name LIKE '%Setup.tmp' OR Name LIKE 'unins000%'" |
+            Select-Object Name, CommandLine | Format-List | Out-Host
+        if (Test-Path -LiteralPath $setupLog) { Get-Content -LiteralPath $setupLog -Tail 12 }
+        throw "WinGet $Operation did not finish in two minutes."
+    }
+    if ($process.ExitCode -ne 0) { throw "WinGet $Operation failed with exit code $($process.ExitCode)." }
+    if ($Operation -eq 'uninstall') {
+        # The last Inno Setup helper can remove the original uninstaller after WinGet returns.
+        $deadline = [datetime]::UtcNow.AddSeconds(10)
+        while ((Test-Path -LiteralPath $uninstaller) -and [datetime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 200 }
+    }
 }
 
 Assert-NoInstallation
