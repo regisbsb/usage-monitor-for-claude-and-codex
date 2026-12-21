@@ -6,6 +6,19 @@ This is a fresh combined product derived from [Usage Monitor for Claude](https:/
 
 ## [Unreleased]
 
+## [1.0.5] - 2026-12-21
+
+### Added
+
+- A per-user Windows installer is available alongside the portable executable. Upgrades preserve settings and logs.
+- **Check for updates…** is available from either tray menu. Installed copies verify the installer signature and ask before installing. Daily checks are optional. Portable copies open GitHub Releases. See [Updates and Recovery](docs/automatic-update-check.md).
+- The Windows release workflow builds and tests the executable, packages it in the installer, and publishes checksums, build attestations and a signed update feed.
+
+### Fixed
+
+- Codex now gives its app-server time to exit cleanly and checks that tracked processes have stopped before launching a replacement or running a Codex CLI update.
+- Application restarts and installer launches wait for both tray icons and providers to shut down. If cleanup fails, the monitor blocks the handoff.
+
 ## [1.0.4] - 2026-11-13
 
 ### Added

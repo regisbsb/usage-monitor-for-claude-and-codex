@@ -33,7 +33,7 @@ from .pacing import WorkSchedule, parse_work_schedule, validate_schedule_fields
 __all__ = [
     'ALERT_EXTRA_USAGE_SPENT', 'ALERT_TIME_AWARE', 'ALERT_TIME_AWARE_BELOW',
     'BAR_BG', 'BAR_DIVIDER', 'BAR_FG', 'BAR_FG_WARN', 'BAR_MARKER', 'BG',
-    'CLI_COMMAND', 'COMPACT_HIDE', 'CURRENCY_SYMBOL',
+    'CHECK_FOR_APP_UPDATES', 'CLI_COMMAND', 'COMPACT_HIDE', 'CURRENCY_SYMBOL',
     'FG', 'FG_DIM', 'FG_HEADING', 'FG_LINK',
     'ICON_DARK', 'ICON_FIELDS', 'ICON_LIGHT', 'ICON_STYLE', 'IDLE_INTERVAL', 'IDLE_PAUSE',
     'LANGUAGE', 'MAX_BACKOFF', 'NOTIFY_CLAUDE_UPDATE',
@@ -72,7 +72,7 @@ _VALID_TIME_FORMATS = frozenset({'24h', '12h'})
 _VALID_ICON_STYLES = frozenset({'number+bars', 'numbers'})
 _COMMAND_KEYS = frozenset({'on_double_click_command', 'on_reset_command', 'on_startup_command', 'on_threshold_command'})
 _BOOL_KEYS = frozenset({
-    'alert_time_aware', 'auto_update_codex_cli', 'enabled', 'forecast_chart',
+    'alert_time_aware', 'auto_update_codex_cli', 'check_for_app_updates', 'enabled', 'forecast_chart',
     'notify_claude_update', 'notify_codex_update', 'status_server_enabled',
 })
 _STRING_LIST_KEYS = frozenset({'tooltip_fields', 'compact_hide'})
@@ -548,6 +548,10 @@ ALERT_EXTRA_USAGE_SPENT: list[float] = _S.get('alert_extra_usage_spent', [])
 
 LOG_MAX_BYTES: int = _S.get('log_max_bytes', 2 * 1024 * 1024)
 LOG_BACKUP_COUNT: int = _S.get('log_backup_count', 3)
+
+# An absent override leaves the installer's per-user choice in effect.
+# Neither provider section nor legacy settings can opt the product in.
+CHECK_FOR_APP_UPDATES: bool | None = _S.get('check_for_app_updates')
 
 # Local loopback-only JSON status endpoint (see docs/status-endpoint.md).
 # Read-only and optional: a bind failure never stops the app.

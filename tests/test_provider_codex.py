@@ -4,13 +4,14 @@ from __future__ import annotations
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from usage_monitor.providers.codex import CodexProvider
 from usage_monitor.providers.codex import api
-from usage_monitor.providers.codex.app_server import AppServerTransport
+from usage_monitor.providers.codex.app_server import AppServerTransport, TransportError
 from usage_monitor.providers.codex.codex_cli import CliUpdateResult
 
 FAKE_SERVER = Path(__file__).with_name('fake_app_server.py')
@@ -33,6 +34,9 @@ class _StubTransport:
 
     def force_restart(self) -> None:
         self.events.append('restart')
+
+    def request_shutdown(self) -> None:
+        pass
 
     def shutdown(self) -> None:
         self.events.append('shutdown')
@@ -77,6 +81,78 @@ class TestCodexProviderContract(unittest.TestCase):
 
         self.assertEqual(transport.events, ['shutdown'])
         self.assertIn('error', provider.fetch_provider_data().usage)
+
+    def test_shutdown_failure_blocks_all_new_provider_work_but_can_be_retried(self) -> None:
+        provider = CodexProvider(Path('unused'), _Settings())
+        transport = _StubTransport()
+        provider._transport = transport
+        with patch.object(transport, 'shutdown', side_effect=[TransportError('wait failed'), None]) as shutdown, \
+             patch('usage_monitor.providers.codex.api.fetch_provider_data') as fetch, \
+             patch('usage_monitor.providers.codex.api.refresh_profile') as refresh, \
+             patch('usage_monitor.providers.codex.update_cli') as updater:
+            with self.assertRaises(TransportError):
+                provider.shutdown()
+            self.assertIn('error', provider.fetch_provider_data().usage)
+            self.assertIsNone(provider._read_profile())
+            self.assertIsNone(provider.run_maintenance())
+            provider.recycle_transport()
+            provider.shutdown()
+            provider.shutdown()
+            self.assertEqual(shutdown.call_count, 2)
+            self.assertEqual(transport.events, [])
+            fetch.assert_not_called()
+            refresh.assert_not_called()
+            updater.assert_not_called()
+
+    def test_maintenance_deferral_does_not_consume_the_update_interval(self) -> None:
+        provider = CodexProvider(Path('unused'), _Settings())
+        self.addCleanup(provider.shutdown)
+        expected = CliUpdateResult(True, False, '1.0.0', '1.0.0', '')
+        with patch.object(provider._transport, 'force_restart', side_effect=[TransportError('private details'), None]), \
+             patch('usage_monitor.providers.codex.update_cli', return_value=expected) as updater:
+            with self.assertLogs('usage_monitor.providers.codex', level='WARNING') as messages:
+                result = provider.create_cache().update_codex_cli()
+            self.assertFalse(result.success)
+            self.assertFalse(result.updated)
+            self.assertNotIn('private details', result.error + str(messages.output))
+            updater.assert_not_called()
+            self.assertIs(provider.run_maintenance(), expected)
+            self.assertIsNone(provider.run_maintenance())
+            updater.assert_called_once_with()
+
+    def test_unconfirmed_scheduled_restart_does_not_abort_polling(self) -> None:
+        provider = CodexProvider(Path('unused'), _Settings())
+        self.addCleanup(provider.shutdown)
+        with patch.object(provider._transport, 'force_restart', side_effect=TransportError('private details')) as restart, \
+             self.assertLogs('usage_monitor.providers.codex', level='WARNING') as messages:
+            provider.recycle_transport()
+        restart.assert_called_once_with()
+        self.assertNotIn('private details', str(messages.output))
+
+    def test_shutdown_during_maintenance_drain_rejects_updater_and_allows_retry(self) -> None:
+        provider = CodexProvider(Path('unused'), _Settings())
+        entered = threading.Event()
+        release = threading.Event()
+
+        def drain() -> None:
+            entered.set()
+            release.wait(timeout=5)
+
+        with patch.object(provider._transport, 'force_restart', side_effect=drain), \
+             patch('usage_monitor.providers.codex.update_cli') as updater, \
+             patch('usage_monitor.providers.codex._PROVIDER_DRAIN_TIMEOUT', 0.01):
+            worker = threading.Thread(target=provider.run_maintenance)
+            worker.start()
+            try:
+                self.assertTrue(entered.wait(timeout=2))
+                with self.assertRaises(TransportError):
+                    provider.shutdown()
+            finally:
+                release.set()
+                worker.join(timeout=2)
+            self.assertFalse(worker.is_alive())
+            provider.shutdown()
+            updater.assert_not_called()
 
     def test_maintenance_recycles_before_fixed_updater(self) -> None:
         provider = CodexProvider(Path('unused'), _Settings())
@@ -136,6 +212,32 @@ class TestCodexProviderContract(unittest.TestCase):
 
 
 class TestCodexProviderIntegration(unittest.TestCase):
+    def test_shutdown_interrupts_pending_rpc_before_waiting_for_provider_lock(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'messages.jsonl'
+            provider = CodexProvider(Path(directory), _Settings())
+            transport = AppServerTransport(
+                [sys._base_executable, str(FAKE_SERVER), '--scenario', 'slow', '--log', str(path)], rpc_timeout=30,
+            )
+            provider._transport = transport
+            results = []
+            worker = threading.Thread(target=lambda: results.append(provider.fetch_provider_data()), daemon=True)
+            try:
+                worker.start()
+                deadline = time.monotonic() + 5
+                while not path.exists() or 'account/read' not in path.read_text():
+                    self.assertLess(time.monotonic(), deadline, 'server did not receive account/read')
+                    time.sleep(0.01)
+                with patch('usage_monitor.providers.codex.app_server.SHUTDOWN_GRACE', 0.05):
+                    provider.shutdown()
+                worker.join(1)
+                self.assertFalse(worker.is_alive())
+                self.assertIn('error', results[0].usage)
+                self.assertEqual(transport._generation, 1)
+                self.assertIsNone(transport._proc)
+            finally:
+                provider.shutdown()
+
     def test_fake_app_server_combines_profile_and_usage_in_one_generation(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             provider = CodexProvider(Path(directory), _Settings())

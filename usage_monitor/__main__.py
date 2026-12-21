@@ -36,6 +36,7 @@ def _restart_process(claude_dir: Path, codex_home: Path, verbose: bool) -> None:
 
     if getattr(sys, 'frozen', False):
         env = {key: value for key, value in os.environ.items() if not key.startswith(('_PYI_', '_MEI'))}
+        env['PYINSTALLER_RESET_ENVIRONMENT'] = '1'
         command = [sys.executable, *args]
     else:
         env = os.environ.copy()
@@ -111,18 +112,27 @@ def main() -> int:
                     pass
 
     try:
-        webview.create_window('', html='', hidden=True)
-        webview.start(func=run_supervisor)
+        try:
+            webview.create_window('', html='', hidden=True)
+            webview.start(func=run_supervisor)
+        finally:
+            # The GUI loop can exit independently of the supervisor. Join
+            # ongoing cleanup and retry any resources it could not release.
+            stopped = supervisor.stop()
+            if stopped:
+                release_instance_lock()
+        if not stopped:
+            # Keep the instance lock until process exit while resources are
+            # unconfirmed. No replacement may start through this path.
+            return 1
+        if supervisor.install_requested:
+            return 0 if supervisor.app_updates.launch_installer(claude_dir, codex_home, verbose) else 1
         if supervisor.restart_requested:
-            release_instance_lock()
             _restart_process(claude_dir, codex_home, verbose)
         return 0
     except Exception:
         crash_log(traceback.format_exc())
         return 1
-    finally:
-        supervisor.stop()
-        release_instance_lock()
 
 
 if __name__ == '__main__':

@@ -15,6 +15,7 @@
     "refresh_deferred_reset": "利用枠のリセット後に更新できます（{duration}）",
     "refresh_cooldown": "{duration}後に更新できます",
     "refresh_backoff": "リクエスト制限：{duration}後に再試行",
+    "check_app_updates": "アップデートを確認…",
     "menu_project": "GitHubのプロジェクト",
     "menu_combined_project": "統合プロジェクト",
     "menu_original_project": "元のプロジェクト",

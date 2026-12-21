@@ -15,6 +15,7 @@
     "refresh_deferred_reset": "Penyegaran tersedia setelah kuota direset ({duration})",
     "refresh_cooldown": "Penyegaran tersedia dalam {duration}",
     "refresh_backoff": "Batas permintaan: coba lagi dalam {duration}",
+    "check_app_updates": "Periksa pembaruan…",
     "menu_project": "Proyek di GitHub",
     "menu_combined_project": "Proyek gabungan",
     "menu_original_project": "Proyek asli",

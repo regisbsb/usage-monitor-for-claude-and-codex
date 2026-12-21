@@ -346,6 +346,18 @@ class TestSettingsOverrides(unittest.TestCase):
 class TestSettingsValidation(unittest.TestCase):
     """Tests that invalid setting values are rejected with a MessageBox."""
 
+    def test_app_update_checks_require_an_explicit_boolean(self):
+        for value in (True, False):
+            with self.subTest(value=value):
+                data, mock = self._run_validate({'check_for_app_updates': value})
+                self.assertIs(data['check_for_app_updates'], value)
+                mock.windll.user32.MessageBoxW.assert_not_called()
+        for value in ('false', 1, None, [], {}):
+            with self.subTest(value=value):
+                data, mock = self._run_validate({'check_for_app_updates': value, 'auto_update_codex_cli': False})
+                self.assertEqual(data, {'auto_update_codex_cli': False})
+                mock.windll.user32.MessageBoxW.assert_called_once()
+
     def test_valid_settings_no_message_box(self):
         """Valid settings pass through without MessageBox."""
         data = {'poll_interval': 300, 'bg': '#000', 'icon_light': {'fg': [0, 255, 0, 255]}}

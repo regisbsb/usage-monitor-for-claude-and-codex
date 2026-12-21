@@ -5,12 +5,22 @@ PyInstaller spec file for Usage Monitor for Claude and Codex.
 Build:
   pyinstaller usage_monitor.spec
 """
+import os
+from pathlib import Path
+
+# Only an explicit release build bundles WinSparkle. Never pick up a key
+# left behind by a previous build, or glob an entire signing directory.
+update_assets = []
+if update_dir := os.environ.get('USAGE_MONITOR_WINSPARKLE_DIR'):
+    for name in ('WinSparkle.dll', 'winsparkle-tool.exe', 'winsparkle.pub', 'COPYING', 'COPYING.expat'):
+        update_assets.append((str((Path(update_dir) / name).resolve(strict=True)), 'updates'))
 
 a = Analysis(
     ['usage_monitor/__main__.py'],
     pathex=[],
     binaries=[],
     datas=[
+        *update_assets,
         ('locale/*.json', 'locale'),
         ('usage_monitor/notification_logo.ico', 'usage_monitor'),
         ('usage_monitor/popup/popup.html', 'usage_monitor/popup'),
@@ -39,7 +49,7 @@ a = Analysis(
         'setuptools', '_distutils_hack',
         'asyncio', 'concurrent',
         'multiprocessing',
-        'xml', 'tomllib',
+        'tomllib',
         'sqlite3',
     ],
     noarchive=False,

@@ -32,6 +32,7 @@ from .tray_icon import create_icon_image, create_status_image, fit_tooltip, task
 __all__ = ['ProviderMonitor', 'crash_log']
 
 _COMBINED_PROJECT_URL = 'https://github.com/regisbsb/usage-monitor-for-claude-and-codex'
+_ICON_TIMEOUT = 5.0
 
 # Win32 tray mouse messages, delivered by the shell as the WM_NOTIFY lParam.
 # pystray natively acts only on WM_LBUTTONUP; WM_LBUTTONDBLCLK drives the
@@ -104,6 +105,9 @@ class ProviderMonitor:
         self.settings = settings
         self.supervisor = supervisor
         self.running = True
+        self._icon_ready = threading.Event()
+        self._icon_thread: threading.Thread | None = None
+        self._poll_thread: threading.Thread | None = None
         self.cache = provider.create_cache()
 
         # Last raw API response (may contain 'error') - for icon and polling decisions
@@ -177,6 +181,7 @@ class ProviderMonitor:
                 pystray.MenuItem(T['restart'], self.on_restart),
                 pystray.MenuItem(T['refresh'], self.on_refresh),
                 pystray.Menu.SEPARATOR,
+                pystray.MenuItem(T['check_app_updates'], self.on_check_app_updates),
                 pystray.MenuItem(T['menu_project'], pystray.Menu(
                     pystray.MenuItem(T['menu_combined_project'], self.on_open_combined_project),
                     pystray.MenuItem(T['menu_original_project'], self.on_open_original_project),
@@ -264,6 +269,10 @@ class ProviderMonitor:
 
     def on_open_combined_project(self, icon: Any = None, item: Any = None) -> None:
         webbrowser.open(_COMBINED_PROJECT_URL)
+
+    def on_check_app_updates(self, icon: Any = None, item: Any = None) -> None:
+        """Use the same application updater from either provider menu."""
+        self.supervisor.app_updates.check()
 
     def on_open_original_project(self, icon: Any = None, item: Any = None) -> None:
         webbrowser.open(self.provider.project_url)
@@ -1147,6 +1156,10 @@ class ProviderMonitor:
 
     def _on_icon_ready(self, icon: Any) -> None:
         """Called by pystray in a separate thread once the tray icon is set up."""
+        self._poll_thread = threading.current_thread()
+        self._icon_ready.set()
+        if not self.running:
+            return
         try:
             icon.visible = True
             if getattr(sys, 'frozen', False):
@@ -1163,13 +1176,27 @@ class ProviderMonitor:
         self.icon.run(setup=self._on_icon_ready)
 
     def start_detached(self) -> None:
-        """Start this icon and its provider poll loop on pystray-owned threads."""
-        self.icon.run_detached(setup=self._on_icon_ready)
+        """Run the Win32 message pump independently and retain its thread for shutdown."""
+        # pystray.run_detached discards the thread handle and stop() only posts
+        # WM_STOP. Own the equivalent Windows thread so we can confirm exit.
+        worker = threading.Thread(target=self.run, name=f'{self.provider.provider_id}-tray', daemon=True)
+        worker.start()
+        self._icon_thread = worker
 
     def stop(self) -> None:
         """Stop this monitor's poll loop and Win32 tray message pump."""
         self.running = False
+        worker = self._icon_thread
+        if worker is not None and worker.is_alive() and not self._icon_ready.wait(_ICON_TIMEOUT):
+            raise TimeoutError('Tray did not finish starting')
         self.icon.stop()
+        if worker is not None:
+            worker.join(_ICON_TIMEOUT)
+            if worker.is_alive():
+                raise TimeoutError('Tray pump did not stop')
+        # pystray logs a warning and returns on setup-thread timeout.
+        if self._poll_thread is not None and self._poll_thread.is_alive():
+            raise TimeoutError('Tray polling thread did not stop')
 
 
 def crash_log(msg: str) -> None:

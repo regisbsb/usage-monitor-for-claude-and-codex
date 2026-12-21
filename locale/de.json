@@ -15,6 +15,7 @@
     "refresh_deferred_reset": "Aktualisieren nach dem Zurücksetzen des Kontingents möglich ({duration})",
     "refresh_cooldown": "Aktualisieren in {duration} verfügbar",
     "refresh_backoff": "Anfragelimit: erneut versuchen in {duration}",
+    "check_app_updates": "Nach Updates suchen…",
     "menu_project": "Projekt auf GitHub",
     "menu_combined_project": "Kombiniertes Projekt",
     "menu_original_project": "Ursprüngliches Projekt",

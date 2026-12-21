@@ -68,6 +68,9 @@ class ClaudeProvider:
         """Claude uses stateless HTTPS requests and has no transport to recycle."""
         return None
 
+    def request_shutdown(self) -> None:
+        """Claude has no persistent child or pending RPC to interrupt."""
+
     def shutdown(self) -> None:
         """Release provider resources; safe to call repeatedly."""
         with self._shutdown_lock:

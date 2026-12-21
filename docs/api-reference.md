@@ -88,7 +88,9 @@ Account and rate-limit reads form one logical provider operation:
 
 This prevents an account response from one child/account from being paired with usage returned by another generation. TTL expiry never interrupts an operation in progress.
 
-The child belongs to a kill-on-close Windows Job object so process replacement, crash, restart, and normal quit do not leave an authenticated app-server orphan.
+The transport assigns the child to a kill-on-close Windows Job. During orderly retirement it closes stdin, allows up to two seconds for exit, then terminates the Job if needed and waits up to five more seconds. It checks the native child and retained descendant handles, the Job's process list and the pipe workers. A failed check retains ownership and blocks replacement, Codex CLI maintenance and application restart or installer handoff. Cleanup retries are rate-limited for 30 seconds.
+
+These checks cover processes tracked by the transport. A launcher can start another process outside its Job. The separate Store-backed Python containment regression exercises this limitation before shutdown. See the [upstream sync ledger](../UPSTREAM_SYNC.md) for current test evidence.
 
 ### Rate-limit source selection
 

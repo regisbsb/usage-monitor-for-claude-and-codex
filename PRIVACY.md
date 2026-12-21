@@ -10,6 +10,12 @@ Raw provider responses are kept in memory only as needed by the running process.
 
 The optional forecast chart keeps recent quota readings in memory for the confirmed account of each enabled provider. The monitor does not persist this history or include it in the local status API.
 
+## Application updates
+
+The per-user installer records the installation directory and daily update preference under `HKCU\Software\UsageMonitorForClaudeAndCodex`. Daily checks are off by default. Installed release builds use WinSparkle to request the combined project's stable update feed from GitHub when you select **Check for updates…** or enable daily checks. GitHub and its download hosts receive ordinary connection information such as your IP address and a user agent identifying the application and updater versions. These requests do not include provider credentials, account information or usage data.
+
+WinSparkle stores update preferences and check history under the installation key's `WinSparkle` subkey and downloads updates to a temporary directory. After you approve installation, the app requests the stable feed again and verifies the locked file with the bundled WinSparkle verifier. The installer receives the selected provider directory paths locally to restart the application. Portable or source builds and builds without a usable updater open GitHub Releases in your default browser on manual checks. The browser applies its own cookie and privacy settings.
+
 ## Claude provider
 
 The Claude provider reads `.credentials.json` from the selected Claude configuration directory. The directory is selected by `--claude-config-dir`, `CLAUDE_CONFIG_DIR`, or the default `~/.claude`.

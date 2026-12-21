@@ -71,6 +71,11 @@ def main() -> int:
             continue
 
         data_requests_seen += 1
+        if args.scenario == 'blocked-reply' and data_requests_seen == 1:
+            emit({'id': request_id, 'result': LIMITS})
+            emit({'id': 'x' * 131072, 'method': 'tools/confirm', 'params': {}})
+            time.sleep(60)
+            continue
         if args.scenario == 'die-on-first-request' and data_requests_seen == 1:
             return 1
         if args.scenario == 'slow':
@@ -125,6 +130,9 @@ def main() -> int:
         else:
             emit({'id': request_id, 'error': {'code': -32601, 'message': 'method not found'}})
 
+    log_message(args.log, {'event': 'stdin-eof'})
+    if args.scenario == 'ignore-eof':
+        time.sleep(60)
     return 0
 
 

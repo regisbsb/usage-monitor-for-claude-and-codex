@@ -88,6 +88,7 @@ The shared layer controls presentation and product-level storage. Supported shar
 |---|---:|---|
 | `language` | Windows display language | UI locale: `de`, `en`, `es`, `fr`, `hi`, `id`, `it`, `ja`, `ko`, `pt-BR`, `uk`, `zh-CN`, or `zh-TW` |
 | `time_format` | Windows regional clock | `24h` or `12h` |
+| `check_for_app_updates` | Installer choice, initially off | Set the top-level boolean to `true` or `false` to override daily GitHub checks in installed releases. Omit the key to follow the installer choice. Manual checks remain available on both trays |
 | `log_max_bytes` | `2097152` | Maximum active combined log size; minimum `1024` |
 | `log_backup_count` | `3` | Number of rotated combined logs; minimum `1` |
 | `weekly_bar_parts` | `5` | Equal pacing sections shown on seven-day usage bars; integer from `1` to `31` |

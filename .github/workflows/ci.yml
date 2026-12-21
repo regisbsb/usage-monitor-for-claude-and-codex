@@ -2,20 +2,78 @@ name: CI
 
 on:
   push:
+    branches: ['**']
   pull_request:
+  workflow_call:
+    outputs:
+      artifact:
+        description: Tested Windows artifact ID for this release
+        value: ${{ jobs.windows.outputs.artifact }}
+
+permissions:
+  contents: read
 
 jobs:
   windows:
-    runs-on: windows-latest
+    runs-on: windows-2025
+    timeout-minutes: 30
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          python-version: '3.13'
-          cache: pip
-      - run: python -m pip install --upgrade pip
-      - run: python -m pip install -r requirements.txt
-      - run: python -m unittest discover -s tests
-      - run: python -m compileall -q usage_monitor tests
-      - run: npx --yes pyright
-      - run: python build.py
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13.17'
+          architecture: x64
+      - name: Install build dependencies
+        run: |
+          python -m venv .venv
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          . .\.venv\Scripts\Activate.ps1
+          python -m pip install --disable-pip-version-check -r requirements.txt -c scripts/release/windows-constraints.txt
+      - name: Test and check types
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          . .\.venv\Scripts\Activate.ps1
+          python -m unittest discover -s tests
+          python -m compileall -q usage_monitor tests
+          npx --yes pyright@1.1.414
+      - name: Prepare the trusted update key for release builds
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        env:
+          WINSPARKLE_PUBLIC_KEY: ${{ vars.WINSPARKLE_PUBLIC_KEY }}
+        run: |
+          ./scripts/release/prepare-winsparkle.ps1
+          "USAGE_MONITOR_WINSPARKLE_DIR=$PWD/build/winsparkle/updates" >> $env:GITHUB_ENV
+      - name: Build portable executable
+        run: |
+          . .\.venv\Scripts\Activate.ps1
+          python build.py
+      - name: Test the signed feed with a disposable key
+        run: |
+          . .\.venv\Scripts\Activate.ps1
+          ./scripts/release/test-appcast.ps1
+      - name: Test installer handoff with inert executables
+        run: ./scripts/release/test-update-handoff.ps1
+      - name: Smoke-test the frozen application
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        run: |
+          . .\.venv\Scripts\Activate.ps1
+          ./scripts/release/ensure-webview2.ps1
+          python scripts/release/smoke.py --exe dist/UsageMonitorForClaudeAndCodex.exe --update-assets build/winsparkle/updates
+      - name: Retain the tested EXE and its public update key
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        run: Copy-Item build/winsparkle/updates/winsparkle.pub dist/
+      - name: Upload Windows build
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-x64-${{ github.run_attempt }}
+          path: |
+            dist/UsageMonitorForClaudeAndCodex.exe
+            dist/winsparkle.pub
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0

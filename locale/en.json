@@ -15,6 +15,7 @@
     "refresh_deferred_reset": "Refresh available after quota reset ({duration})",
     "refresh_cooldown": "Refresh available in {duration}",
     "refresh_backoff": "Rate limit: retry in {duration}",
+    "check_app_updates": "Check for updates…",
     "menu_project": "Project on GitHub",
     "menu_combined_project": "Combined Project",
     "menu_original_project": "Original Project",

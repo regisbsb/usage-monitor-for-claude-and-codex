@@ -6,15 +6,16 @@ Coordinates provider monitors and the process-wide pywebview lifecycle.
 """
 from __future__ import annotations
 
+import logging
 import threading
 import traceback
-from typing import Any, Iterable
+from collections.abc import Callable, Iterable
+from typing import Literal
 
-import logging
-
+from .app_updates import AppUpdates
 from .monitor import ProviderMonitor, crash_log
 from .providers.base import Provider
-from .settings import STATUS_SERVER_ENABLED, STATUS_SERVER_PORT, ProviderSettings
+from .settings import CHECK_FOR_APP_UPDATES, STATUS_SERVER_ENABLED, STATUS_SERVER_PORT, ProviderSettings
 from .status_server import StatusServer
 
 __all__ = ['AppSupervisor']
@@ -29,9 +30,12 @@ class AppSupervisor:
         self.notification_identity_registered = notification_identity_registered
         provider_pairs = list(providers)
         self._stop_event = threading.Event()
+        self._request_lock = threading.Lock()
         self._lifecycle_lock = threading.Lock()
-        self._stopped = False
+        self._pending_stops: list[tuple[str, Callable[[], None]]] | None = None
         self.restart_requested = False
+        self.install_requested = False
+        self.app_updates = AppUpdates(self.request_install, automatic=CHECK_FOR_APP_UPDATES)
         self._status_server: StatusServer | None = None
         self.providers = [provider for provider, settings in provider_pairs if settings.enabled]
         enabled_pairs = [(provider, settings) for provider, settings in provider_pairs if settings.enabled]
@@ -42,12 +46,26 @@ class AppSupervisor:
 
     def request_quit(self) -> None:
         """Request a process-wide stop from either provider icon."""
-        self._stop_event.set()
+        self._request_stop('quit')
 
     def request_restart(self) -> None:
         """Request one process-wide restart after both monitors stop."""
-        self.restart_requested = True
-        self._stop_event.set()
+        self._request_stop('restart')
+
+    def request_install(self) -> bool:
+        """Accept an installer handoff only if no other exit is in progress."""
+        return self._request_stop('install')
+
+    def _request_stop(self, action: Literal['quit', 'restart', 'install']) -> bool:
+        # A native updater callback may run while stop() joins updater threads.
+        # Never make that callback wait on the lifecycle lock.
+        with self._request_lock:
+            if self._stop_event.is_set():
+                return False
+            self.restart_requested = action == 'restart'
+            self.install_requested = action == 'install'
+            self._stop_event.set()
+            return True
 
     def refresh_menus(self) -> None:
         """Re-render every provider menu after shared process state changes."""
@@ -59,16 +77,21 @@ class AppSupervisor:
 
     def run(self) -> None:
         """Start every icon detached and wait until quit or restart is requested."""
-        started: list[ProviderMonitor] = []
         try:
-            for monitor in self.monitors:
-                monitor.start_detached()
-                started.append(monitor)
-            self._start_status_server()
+            with self._lifecycle_lock:
+                if self._stop_event.is_set():
+                    return
+                for monitor in self.monitors:
+                    monitor.start_detached()
+                self._start_status_server()
+                try:
+                    self.app_updates.start()
+                except Exception:
+                    log.warning('application update checks unavailable')
             self._stop_event.wait()
         except Exception:
+            self.request_quit()
             crash_log(traceback.format_exc())
-            self._stop_event.set()
         finally:
             self.stop()
 
@@ -92,26 +115,37 @@ class AppSupervisor:
             return
         self._status_server = server
 
-    def stop(self) -> None:
-        """Stop every icon and provider exactly once, including partial startup."""
+    def stop(self) -> bool:
+        """Stop all services, retaining only failed operations for a retry.
+
+        Returns
+        -------
+        bool
+            True only when all cleanup has completed. A replacement process
+            or installer must wait until this returns True.
+        """
+        self.request_quit()
         with self._lifecycle_lock:
-            if self._stopped:
-                return
-            self._stopped = True
-            self._stop_event.set()
-            if self._status_server is not None:
+            if self._pending_stops is None:
+                # Signal both poll loops before waiting on either icon's setup
+                # thread. A failure in one service must not skip the others.
+                for monitor in self.monitors:
+                    monitor.running = False
+                self._pending_stops = [(f'{provider.provider_id} cancellation', provider.request_shutdown) for provider in self.providers]
+                self._pending_stops.append(('application updater', self.app_updates.stop))
+                if self._status_server is not None:
+                    self._pending_stops.append(('status server', self._status_server.shutdown))
+                for monitor in self.monitors:
+                    self._pending_stops.append((f'{monitor.provider.provider_id} icon', monitor.stop))
+                for provider in self.providers:
+                    self._pending_stops.append((provider.provider_id, provider.shutdown))
+
+            failed: list[tuple[str, Callable[[], None]]] = []
+            for name, cleanup in self._pending_stops:
                 try:
-                    self._status_server.shutdown()
-                except Exception:
-                    pass
-                self._status_server = None
-            for monitor in self.monitors:
-                try:
-                    monitor.stop()
-                except Exception:
-                    pass
-            for provider in self.providers:
-                try:
-                    provider.shutdown()
-                except Exception:
-                    pass
+                    cleanup()
+                except Exception as error:
+                    log.warning('%s shutdown incomplete (%s)', name, type(error).__name__)
+                    failed.append((name, cleanup))
+            self._pending_stops = failed
+            return not failed

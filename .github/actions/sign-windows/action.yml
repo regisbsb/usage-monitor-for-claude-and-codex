@@ -1,0 +1,45 @@
+name: Sign Windows executable
+description: Optionally sign a single release artifact using Azure OIDC and verify its timestamp and publisher.
+inputs:
+  file:
+    description: Release EXE path relative to the workspace
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Check signing configuration
+      id: config
+      shell: pwsh
+      env:
+        RELEASE_FILE: ${{ inputs.file }}
+      run: |
+        $file = & "$env:GITHUB_ACTION_PATH/check.ps1" -FilePath $env:RELEASE_FILE
+        if ($file) { "file=$file" | Add-Content -LiteralPath $env:GITHUB_OUTPUT }
+    - name: Sign in to Azure using GitHub OIDC
+      if: steps.config.outputs.file != ''
+      uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+      env:
+        AZURE_CORE_OUTPUT: none
+      with:
+        client-id: ${{ env.AZURE_CLIENT_ID }}
+        tenant-id: ${{ env.AZURE_TENANT_ID }}
+        subscription-id: ${{ env.AZURE_SUBSCRIPTION_ID }}
+    - name: Sign and timestamp using Microsoft Artifact Signing
+      if: steps.config.outputs.file != ''
+      uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+      with:
+        endpoint: ${{ env.ARTIFACT_SIGNING_ENDPOINT }}
+        signing-account-name: ${{ env.ARTIFACT_SIGNING_ACCOUNT }}
+        certificate-profile-name: ${{ env.ARTIFACT_SIGNING_PROFILE }}
+        files: ${{ steps.config.outputs.file }}
+        file-digest: SHA256
+        timestamp-rfc3161: http://timestamp.acs.microsoft.com
+        timestamp-digest: SHA256
+        exclude-environment-credential: true
+        cache-dependencies: false
+    - name: Verify Authenticode publisher and timestamp
+      if: steps.config.outputs.file != ''
+      shell: pwsh
+      env:
+        RELEASE_FILE: ${{ inputs.file }}
+      run: '& "$env:GITHUB_ACTION_PATH/check.ps1" -FilePath $env:RELEASE_FILE -Verify'

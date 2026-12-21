@@ -15,6 +15,7 @@
     "refresh_deferred_reset": "Оновлення доступне після скидання квоти ({duration})",
     "refresh_cooldown": "Оновлення доступне через {duration}",
     "refresh_backoff": "Ліміт запитів: повторна спроба через {duration}",
+    "check_app_updates": "Перевірити наявність оновлень…",
     "menu_project": "Проект на GitHub",
     "menu_combined_project": "Об'єднаний проект",
     "menu_original_project": "Оригінальний проект",

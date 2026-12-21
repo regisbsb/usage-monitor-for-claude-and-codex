@@ -22,7 +22,7 @@ API_URL_PROFILE = "https://api.anthropic.com/api/oauth/profile"
 _FALLBACK_USER_AGENT = "claude-code/2.1.204"
 _UNSET = object()
 
-# Claude is the only built-in HTTPS client; use roots trusted by Windows.
+# Claude provider HTTPS uses roots trusted by Windows.
 truststore.inject_into_ssl()
 
 __all__ = [

@@ -7,7 +7,7 @@ This repository combines two independently maintained source lines. Import chang
 | Source | Repository | Baseline head | Last reviewed SHA | Review status |
 |---|---|---|---|---|
 | Claude | https://github.com/jens-duttke/usage-monitor-for-claude | `3e2cfc3b2eb15e1f8b9b08e2b0d470750f84bad1` | `e73239c4929ace99f6f80d4bfab31484b229bc34` | Reviewed through standalone v1.27.0; five selected changes manually adapted |
-| Codex | https://github.com/ihor-sokoliuk/usage-monitor-for-codex | `cbd5996b38fa8bbf62a98034bc60e926bc3bed96` | `6deb0294bacbf2c02bd319cdcdb2dfdeaafa077d` | Upstream `main` unchanged at the 2026-11-13 fetch; three fixes previously imported and deferred work recorded below |
+| Codex | https://github.com/ihor-sokoliuk/usage-monitor-for-codex | `cbd5996b38fa8bbf62a98034bc60e926bc3bed96` | `6deb0294bacbf2c02bd319cdcdb2dfdeaafa077d` | Remote `main` confirmed unchanged on 2026-12-21. Windows shutdown port added from previously reviewed `f5d982a`. Store-backed launcher containment remains open |
 
 Common ancestor: `f9224c2667ce7210464590d1e5e3f5d8637c8c69`.
 
@@ -24,6 +24,8 @@ The Claude source supplies the newer shared UI/runtime baseline. The Codex sourc
 | `usage_monitor_for_claude/claude_cli.py` | n/a | `usage_monitor/providers/claude/` | Preserve native CLI recovery and display-only custom CLI behavior |
 | n/a | `usage_monitor_for_claude/api.py` | `usage_monitor/providers/codex/api.py` | Preserve Codex normalization/classification and tri-state profile contract |
 | n/a | `usage_monitor_for_claude/app_server.py` | `usage_monitor/providers/codex/app_server.py` | Preserve JSONL transport, generation atomicity, Job-object lifecycle, and redaction |
+| n/a | `usage_monitor_for_claude/provider_process_windows.py` | `usage_monitor/providers/codex/app_server.py` | Keep Windows Job membership, termination and process-handle waits together with the existing native bindings |
+| n/a | `tests/test_app_server_shutdown.py` | `tests/test_provider_codex_shutdown.py`, `tests/test_provider_codex_containment.py` | Adapt synthetic shutdown cases and retain the separate launcher, server and descendant identity checks |
 | n/a | `usage_monitor_for_claude/codex_cli.py` | `usage_monitor/providers/codex/codex_cli.py` | Preserve native discovery, version reporting, and fixed official updater |
 | provider-specific `cache.py` behavior | provider-specific `cache.py` behavior | provider cache/supervisor components under `usage_monitor/providers/` | Keep cooldown, recovery, identity, and error state independent per provider |
 | `usage_monitor_for_claude/__main__.py` | `usage_monitor_for_claude/__main__.py` | `usage_monitor/__main__.py` | Combined supervisor, two detached tray icons, and both provider-home flags |
@@ -72,6 +74,7 @@ Review each source independently:
 | 2026-10-24 | Codex | `cbd5996..6deb029` (95 commits: 90 inherited Claude commits and 5 Codex commits) | Reviewed the complete range against both existing provider implementations; manually ported enum validation, complete reset snapshots, and Codex CLI capture hardening; remaining changes classified below |
 | 2026-11-13 | Claude | `5cbccc5..e73239c` (11 commits) | Five changes manually adapted; weekly quota fallback already present, standalone process/release changes skipped, and MCP deferred |
 | 2026-11-13 | Codex | `6deb029..6deb029` (0 commits) | Fetched upstream `main`; no new commits, review cursor unchanged |
+| 2026-12-21 | Codex | `f5d982a` revisited at `6deb029` | Confirmed identical trees and unchanged remote head. Imported the deferred Windows lifecycle changes without advancing either review cursor |
 
 ### Claude commits reviewed on 2026-11-13
 
@@ -106,17 +109,16 @@ The upstream Codex branch rebased onto Claude and then preserved its old publish
 |---|---|
 | `3c8934b910af73b1b74ed7bb0545b92f22f99ebf` | Codex provider/shared adaptation partially imported: UTF-8 CLI capture, failed-version rejection, and generic reset-command quota snapshots. Existing account parsing, normalization, tri-state profiles, authentication classification, and provider recovery are already present. Optional settings/cadence changes are deferred below; Linux backends, standalone packaging/identity, the quick-action event rename, and inactive-quota filtering changes are skipped to preserve combined contracts |
 | `ca80f5ee0dcf5a131fa6beea3430efac948ff536` | Standalone release workflow portability skipped; it targets the Codex product rather than the combined executable |
-| `f5d982a49457899716a95e07db63c79d69dc2b77` | Shared validation/reset compatibility partially imported: string guards for enum settings and legacy reset-snapshot defaults. App-server lifecycle changes and their API/cache handling are deferred below; Linux, standalone version, and supporting standalone documentation changes skipped |
+| `f5d982a49457899716a95e07db63c79d69dc2b77` | Imported enum guards and reset defaults on 2026-10-24. Imported Windows app-server retirement and restart/update guards on 2026-12-21. Skipped Linux, standalone version and standalone documentation changes |
 | `be4f1fa6baa7642ee2a07ce624003a103f386720` | Ancestry-preservation merge; its tree equals `f5d982a`, so no separate behavior to import |
 | `6deb0294bacbf2c02bd319cdcdb2dfdeaafa077d` | PR merge; its tree equals `f5d982a`, so no separate behavior to import |
 
 ### Deferred Codex changes after the 2026-10-24 review
 
-These items remain pending even though the review cursor advances. They were not included in the three approved fixes.
+These items remain pending independently of the Windows shutdown port.
 
 | Source SHA | Deferred change and reason |
 |---|---|
-| `f5d982a` | Graceful shutdown, native descendant-exit verification, retained Job ownership, and updater/restart failure handling need a coordinated combined-provider/supervisor adaptation. The standalone native shutdown test `test_descendant_is_gone_before_replacement` failed in both its full suite and focused rerun; root cause remains unproven |
 | `3c8934b` | Codex-only 600-second idle cadence changes polling policy; retain the current independent provider cadence until separately selected |
 | `3c8934b` | `poll_fast <= poll_interval` validation must apply after the combined application/provider settings overlay, rather than validate fragments against standalone defaults |
 | `3c8934b` | Display-only custom Codex CLI versions require nested Codex configuration; do not import the standalone flat setting or enable it implicitly |
@@ -175,6 +177,15 @@ The initial combined repository is a fresh integration rather than a merge commi
 | 2026-11-13 | Claude | `56bdbb43b83d377631fad0c621d45e438fbe6aac` | Manual shared port | Opt-in chart for the resolved top tray quota with per-provider and per-account memory history, popup exclusions, work-hour projection, and independent calendar ticks |
 | 2026-11-13 | Claude | `22b0644757978be665aa35092c442844d0f9d8a8` | Partial Claude port | Normalize the plan label and optional tooltip in the Claude provider; preserve Codex labels and omit upstream profile logging |
 | 2026-11-13 | Claude | `9961eff7c2458089f6b21623f2ce79cdf592a5f0` | Manual shared port | Distinct manual refresh gates per provider: coalesce with active operations, preserve backoff and reset alignment, and apply monotonic attempt limits; show popup wait reason |
+| 2026-12-21 | Codex | `f5d982a49457899716a95e07db63c79d69dc2b77` | Manual Windows port | Close stdin, bound forced Job termination, verify handles and Job membership, and retain ownership on failure. Map upstream API/cache guards to the Codex provider. Interrupt pending RPCs and require successful cleanup of both monitors before restart or installer handoff |
+
+## Verification for the 2026-12-21 import
+
+- The earlier combined commit `700fbb5` supplied containment tests and fixtures. Both files remain unchanged. The standalone shutdown failure recorded during the October review prompted the separate native and Store-backed controls.
+- Native Windows tests cover EOF, forced shutdown, blocked writes, assignment failure, retained handles, deferred replacement, provider maintenance and both tray lifecycles. Direct native server and descendant containment and exit checks pass.
+- Full suite with the CI dependency pins and non-Store CPython 3.13.17 from the Python Software Foundation's Windows NuGet package passed all 1,404 tests. The existing Store-backed CPython 3.13.14 environment passed 1,403 of the same 1,404 tests. No skips or expected failures were added.
+- The Store-backed venv regression still fails at the membership assertion before shutdown. The launcher belongs to the Job but the actual interpreter and descendant do not. A diagnostic run assigning the suspended launcher before resuming it produced the same failure. The port confirms exit for tracked processes and cannot guarantee containment of processes launched outside the Job.
+- Pyright, a clean Windows x64 PyInstaller build and source and frozen smoke tests passed. Both smoke runs used synthetic Codex data and a signed-out Claude configuration, observed both tray pumps, and waited for the smoke Job to empty. No live provider account was used.
 
 ## Verification for the 2026-11-13 import
 

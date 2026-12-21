@@ -15,6 +15,7 @@
     "refresh_deferred_reset": "कोटा रीसेट होने के बाद रिफ़्रेश उपलब्ध होगा ({duration})",
     "refresh_cooldown": "{duration} में रिफ़्रेश उपलब्ध होगा",
     "refresh_backoff": "अनुरोध सीमा: {duration} में दोबारा प्रयास करें",
+    "check_app_updates": "अपडेट देखें…",
     "menu_project": "GitHub पर प्रोजेक्ट",
     "menu_combined_project": "संयुक्त प्रोजेक्ट",
     "menu_original_project": "मूल प्रोजेक्ट",

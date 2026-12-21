@@ -1,6 +1,7 @@
 """Instance-oriented Codex provider backed by the local Codex app-server."""
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from collections.abc import Mapping
@@ -8,11 +9,14 @@ from pathlib import Path
 from typing import Any
 
 from . import api
-from .app_server import AppServerTransport
+from .app_server import AppServerTransport, TransportError
 from .cache import UsageCache, _setting
-from .codex_cli import CHANGELOG_URL, PROJECT_URL, find_installations, update_cli
+from .codex_cli import CHANGELOG_URL, PROJECT_URL, CliUpdateResult, find_installations, update_cli
 
 __all__ = ['CodexProvider']
+
+log = logging.getLogger(__name__)
+_PROVIDER_DRAIN_TIMEOUT = 5.0
 
 
 class CodexProvider:
@@ -36,6 +40,7 @@ class CodexProvider:
         self._transport = AppServerTransport(codex_home=str(self.config_dir))
         self._provider_lock = threading.RLock()
         self._cache: UsageCache | None = None
+        self._closing = threading.Event()
         self._closed = False
         self._last_maintenance_check: float | None = None
         self.custom_config = self.config_dir.resolve() != (Path.home() / '.codex').resolve()
@@ -55,7 +60,7 @@ class CodexProvider:
     def fetch_provider_data(self, *, allow_recovery: bool = False) -> api.ProviderFetchResult:
         """Fetch account and quota state in one provider generation."""
         with self._provider_lock:
-            if self._closed:
+            if self._closing.is_set():
                 return api.ProviderFetchResult(
                     usage={'error': 'Could not communicate with the Codex app-server.'},
                     profile=None,
@@ -69,11 +74,11 @@ class CodexProvider:
     def _read_profile(self) -> dict[str, Any] | None:
         """Read current account state for the provider-local cache."""
         with self._provider_lock:
-            if self._closed:
+            if self._closing.is_set():
                 return None
             return api.refresh_profile(self._transport)
 
-    def run_maintenance(self) -> Any | None:
+    def run_maintenance(self) -> CliUpdateResult | None:
         """Serialize the official Codex updater against all provider operations."""
         enabled = _setting(
             self.settings,
@@ -83,7 +88,7 @@ class CodexProvider:
         if not enabled:
             return None
         with self._provider_lock:
-            if self._closed:
+            if self._closing.is_set():
                 return None
             now = time.monotonic()
             interval = _setting(
@@ -93,8 +98,16 @@ class CodexProvider:
             )
             if self._last_maintenance_check is not None and now - self._last_maintenance_check < interval:
                 return None
+            try:
+                self._transport.force_restart()
+            except TransportError:
+                # A deferred attempt did not run the updater. Leave the daily
+                # interval untouched so a later poll can retry after cleanup.
+                log.warning('codex update deferred; child exit is unconfirmed')
+                return CliUpdateResult(False, False, '', '', 'App-server shutdown incomplete')
+            if self._closing.is_set():
+                return None
             self._last_maintenance_check = now
-            self._transport.force_restart()
             return update_cli()
 
     def find_installations(self) -> list[Any]:
@@ -110,16 +123,36 @@ class CodexProvider:
     def recycle_transport(self) -> None:
         """Discard the child so the next operation starts a fresh generation."""
         with self._provider_lock:
-            if not self._closed:
+            if self._closing.is_set():
+                return
+            try:
                 self._transport.force_restart()
+            except TransportError:
+                log.warning('scheduled child restart deferred; previous exit is unconfirmed')
+
+    def request_shutdown(self) -> None:
+        """Wake an in-flight RPC before the supervisor waits for either tray thread."""
+        self._closing.set()
+        self._transport.request_shutdown()
 
     def shutdown(self) -> None:
-        """Stop local child resources; repeated calls are safe."""
-        with self._provider_lock:
+        """Reject new work immediately, retaining failed cleanup for a retry.
+
+        Raises
+        ------
+        TransportError
+            A provider operation is still in flight or child exit is unconfirmed.
+        """
+        self.request_shutdown()
+        if not self._provider_lock.acquire(timeout=_PROVIDER_DRAIN_TIMEOUT):
+            raise TransportError('Codex operation still in progress; shutdown deferred')
+        try:
             if self._closed:
                 return
-            self._closed = True
             self._transport.shutdown()
+            self._closed = True
+        finally:
+            self._provider_lock.release()
 
 
 def _provider_settings(settings: Any) -> Any:

@@ -8,7 +8,7 @@ This repository combines selected behavior from [Usage Monitor for Claude](https
 
 ## What you get
 
-- One portable `UsageMonitorForClaudeAndCodex.exe` with no installer or separate Python runtime
+- A portable `UsageMonitorForClaudeAndCodex.exe` and a per-user Windows installer for the same executable. Both include Python
 - Two provider-labelled tray icons with independent percentages, bars, tooltips, and detail popups
 - Provider-specific alerts for usage thresholds and quota resets
 - Adaptive polling that slows while Windows is idle or locked and aligns updates around resets
@@ -48,11 +48,13 @@ Claude and Codex remain independent. If one CLI is missing or one account is sig
    codex login
    ```
 
-2. Place `UsageMonitorForClaudeAndCodex.exe` in its own writable folder and run it.
+2. Open [GitHub Releases](https://github.com/regisbsb/usage-monitor-for-claude-and-codex/releases/latest). For a per-user install, run `UsageMonitorForClaudeAndCodex-Setup.exe` when available. For portable use, place `UsageMonitorForClaudeAndCodex.exe` in its own writable folder and run it.
 3. If Windows hides either new tray icon, enable **Usage Monitor for Claude and Codex** in the taskbar system-tray settings.
 4. Open each icon's popup and confirm that its provider label, account, versions, and quota windows are correct.
 
 The application writes `usage-monitor-for-claude-and-codex.log` beside the executable. The log is size-rotated and sanitized; it contains no credentials, tokens, raw provider payloads, account email addresses, raw CLI output, or event-command output.
+
+**Check for updates…** on either tray menu checks for a new application release. Installed releases support optional daily checks and ask before installing. Portable and source copies open GitHub Releases in your browser. See [Updates and Recovery](docs/automatic-update-check.md) for details, including how to move from a portable copy.
 
 ## Tray behavior
 
@@ -161,7 +163,9 @@ Both providers share the combined product name and neutral logo for Windows noti
 
 The rotating application log is beside the EXE or in the project root. To collect additional verbose diagnostics from PowerShell, run `cmd /c "UsageMonitorForClaudeAndCodex.exe --verbose > log.txt 2>&1"` and quit from a tray menu when finished.
 
-The build configuration lives in `usage_monitor.spec`. A complete smoke test checks:
+The build configuration lives in `usage_monitor.spec`. See [Windows releases](docs/releasing.md) for the tagged build, installer, signed update feed and artifact verification, and [distribution options](docs/distribution.md) for Authenticode and WinGet.
+
+A complete smoke test checks:
 
 - two distinct provider icons appear from one process;
 - each popup shows only its own provider's data;
@@ -176,7 +180,7 @@ The optional Codex live-wire probe is manual and read-only. Never automate logou
 ## Security and transparency
 
 - No telemetry or analytics
-- No dynamic endpoints, encoded destinations, obfuscated logic, or dynamic code execution
+- The providers use fixed endpoints or local CLI commands. Installed application updates use a separate GitHub Releases feed and verify the installer signature
 - Provider security boundaries are isolated and covered by provider-specific tests
 - Shared pywebview/WebView2 components may use local loopback or runtime caches
 - Enabling autostart and the notification identity writes combined-product values to the current user's Windows registry

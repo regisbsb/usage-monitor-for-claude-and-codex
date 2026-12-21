@@ -1,0 +1,84 @@
+name: Windows release
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.repository == 'regisbsb/usage-monitor-for-claude-and-codex' && !github.event.deleted
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 30
+    concurrency: stable-windows-release
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      AUTHENTICODE_ENABLED: ${{ vars.AUTHENTICODE_ENABLED }}
+      AUTHENTICODE_PUBLISHER: ${{ vars.AUTHENTICODE_PUBLISHER }}
+      AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      ARTIFACT_SIGNING_ENDPOINT: ${{ vars.ARTIFACT_SIGNING_ENDPOINT }}
+      ARTIFACT_SIGNING_ACCOUNT: ${{ vars.ARTIFACT_SIGNING_ACCOUNT }}
+      ARTIFACT_SIGNING_PROFILE: ${{ vars.ARTIFACT_SIGNING_PROFILE }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          merge-multiple: true
+          path: dist
+          digest-mismatch: error
+      - name: Check tagged version and prepare release notes
+        run: |
+          ./scripts/release/prepare-release.ps1 -Tag $env:GITHUB_REF_NAME -NotesPath "$env:RUNNER_TEMP/notes.md"
+          "RELEASE_VERSION=$($env:GITHUB_REF_NAME.Substring(1))" >> $env:GITHUB_ENV
+      - name: Prepare signing tool and verify the build's public key
+        env:
+          WINSPARKLE_PUBLIC_KEY: ${{ vars.WINSPARKLE_PUBLIC_KEY }}
+        run: |
+          ./scripts/release/prepare-winsparkle.ps1
+          if ((Get-FileHash dist/winsparkle.pub).Hash -ne (Get-FileHash build/winsparkle/updates/winsparkle.pub).Hash) {
+            throw 'The release signing configuration differs from the tested build.'
+          }
+      - name: Sign portable executable when configured
+        uses: ./.github/actions/sign-windows
+        with:
+          file: dist/UsageMonitorForClaudeAndCodex.exe
+      - name: Build the installer from the final portable executable
+        run: ./scripts/release/build-installer.ps1 -Version $env:RELEASE_VERSION
+      - name: Sign installer when configured
+        uses: ./.github/actions/sign-windows
+        with:
+          file: dist/UsageMonitorForClaudeAndCodex-Setup.exe
+      - name: Test installation and uninstallation on the clean runner
+        run: |
+          ./scripts/release/smoke-installer.ps1 -InstallerPath dist/UsageMonitorForClaudeAndCodex-Setup.exe -ExePath dist/UsageMonitorForClaudeAndCodex.exe
+      - name: Sign and verify the final installer for WinSparkle
+        env:
+          WINSPARKLE_PRIVATE_KEY: ${{ secrets.WINSPARKLE_PRIVATE_KEY }}
+        run: ./scripts/release/new-appcast.ps1 -Version $env:RELEASE_VERSION -ReleaseNotesPath "$env:RUNNER_TEMP/notes.md"
+      - name: Attest both executables and the update feed
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          create-storage-record: false
+          subject-path: |
+            dist/UsageMonitorForClaudeAndCodex.exe
+            dist/UsageMonitorForClaudeAndCodex-Setup.exe
+            dist/appcast.xml
+      - name: Create a draft, verify every upload and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/release/publish-release.ps1 -NotesPath "$env:RUNNER_TEMP/notes.md"

@@ -15,6 +15,7 @@
     "refresh_deferred_reset": "配额重置后可刷新（{duration}）",
     "refresh_cooldown": "{duration}后可刷新",
     "refresh_backoff": "请求受限：{duration}后重试",
+    "check_app_updates": "检查更新…",
     "menu_project": "GitHub 项目",
     "menu_combined_project": "合并项目",
     "menu_original_project": "原始项目",

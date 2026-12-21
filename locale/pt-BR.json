@@ -15,6 +15,7 @@
     "refresh_deferred_reset": "Atualização disponível após a redefinição da cota ({duration})",
     "refresh_cooldown": "Atualização disponível em {duration}",
     "refresh_backoff": "Limite de solicitações: nova tentativa em {duration}",
+    "check_app_updates": "Verificar atualizações…",
     "menu_project": "Projeto no GitHub",
     "menu_combined_project": "Projeto combinado",
     "menu_original_project": "Projeto original",
