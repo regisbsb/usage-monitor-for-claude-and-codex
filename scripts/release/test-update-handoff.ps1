@@ -1,5 +1,5 @@
 #Requires -Version 7.2
-<# Test the real Setup /UPDATE path with two inert, versioned argument recorders. #>
+<# Test the real Setup /UPDATE path with inert, versioned argument recorders. #>
 [CmdletBinding()]
 param()
 
@@ -24,6 +24,12 @@ $silent = '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
 $installArgs = $silent + '/SP-' + ('/DIR="' + $target + '"')
 $updateArgs = $installArgs + '/UPDATE'
 
+# A service runner may have no interactive Windows desktop. Where Explorer is
+# available, the child must inherit its environment instead of the installer's.
+$desktopAvailable = try {
+    $null -ne (New-Object -ComObject Shell.Application).Windows().Item([uint32]8).Document.Application
+} catch { $false }
+
 function New-FixtureInstaller([string] $Version) {
     $dir = (New-Item -ItemType Directory -Path (Join-Path $root $Version)).FullName
     $source = Join-Path $dir 'fixture.cs'
@@ -35,7 +41,11 @@ using System.IO;
 [assembly: System.Reflection.AssemblyInformationalVersion("$Version.0")]
 class Fixture {
     static void Main(string[] args) {
-        File.AppendAllLines(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "restart.txt"), args);
+        string dir = AppDomain.CurrentDomain.BaseDirectory;
+        if (Environment.GetEnvironmentVariable("MONITOR_TEST_SETUP") == "$smokeId")
+            File.WriteAllText(Path.Combine(dir, "direct-launch.txt"), "inherited");
+        File.WriteAllLines(Path.Combine(dir, "restart.tmp"), args);
+        File.Move(Path.Combine(dir, "restart.tmp"), Path.Combine(dir, "restart.txt"));
     }
 }
 "@)
@@ -50,7 +60,6 @@ class Fixture {
 }
 
 function Invoke-FixtureSetup([string] $Path, [string[]] $Arguments, [int] $ExpectedExit = 0) {
-    # Wait for descendants as well. Setup launches the recorder with nowait.
     $process = Start-Process -FilePath $Path -ArgumentList $Arguments -WindowStyle Hidden -Wait -PassThru
     if ($process.ExitCode -ne $ExpectedExit) {
         throw "Expected exit $ExpectedExit from $Path, got $($process.ExitCode)."
@@ -66,7 +75,9 @@ function Assert-NoRelaunch([string] $Hash) {
 $savedClaude = $env:CLAUDE_CONFIG_DIR
 $savedCodex = $env:CODEX_HOME
 $savedVerbose = $env:USAGE_MONITOR_UPDATE_VERBOSE
+$savedMarker = $env:MONITOR_TEST_SETUP
 try {
+    $env:MONITOR_TEST_SETUP = $smokeId
     # Keep both portable compiler extractions and all setup outputs inside this run.
     $null = New-Item -ItemType Directory -Path "$root/scripts/release", "$root/installer", "$root/build/inno-tooling", $target
     Copy-Item -LiteralPath "$PSScriptRoot/build-installer.ps1" -Destination "$root/scripts/release"
@@ -97,6 +108,14 @@ try {
             throw 'Test installation registered an unexpected directory.'
         }
         Invoke-FixtureSetup $new.Setup $updateArgs
+        # Explorer starts the recorder asynchronously, outside Setup's process tree.
+        $deadline = [DateTime]::UtcNow.AddSeconds(15)
+        while (-not (Test-Path -LiteralPath $record) -and [DateTime]::UtcNow -lt $deadline) {
+            Start-Sleep -Milliseconds 100
+        }
+        if ($desktopAvailable -and (Test-Path -LiteralPath "$target/direct-launch.txt")) {
+            throw 'The monitor inherited the installer environment despite an available desktop shell.'
+        }
         $expected = "--claude-config-dir=$env:CLAUDE_CONFIG_DIR", "--codex-home=$env:CODEX_HOME"
         if ($flag -eq '1') { $expected += '--verbose' }
         if ((Get-FileHash -LiteralPath $installed).Hash -ne $new.Hash -or
@@ -116,6 +135,7 @@ try {
     $env:CLAUDE_CONFIG_DIR = $savedClaude
     $env:CODEX_HOME = $savedCodex
     $env:USAGE_MONITOR_UPDATE_VERBOSE = $savedVerbose
+    $env:MONITOR_TEST_SETUP = $savedMarker
     if (Test-Path -LiteralPath $uninstaller -PathType Leaf) {
         Invoke-FixtureSetup $uninstaller $silent
     }

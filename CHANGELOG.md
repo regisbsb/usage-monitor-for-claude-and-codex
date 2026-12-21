@@ -6,6 +6,13 @@ This is a fresh combined product derived from [Usage Monitor for Claude](https:/
 
 ## [Unreleased]
 
+## [1.0.6] - 2026-12-21
+
+### Fixed
+
+- Fixed a startup crash (WinError 448) when launching from Setup or restarting after an update. Setup now asks Windows Explorer to launch the monitor when available.
+- If Windows blocks access to the Codex CLI, the monitor checks the remaining installation locations. Claude still starts even if Codex is unavailable.
+
 ## [1.0.5] - 2026-12-21
 
 ### Added

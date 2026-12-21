@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -29,6 +30,37 @@ from usage_monitor.providers.codex.codex_cli import (
 
 class TestDiscoverCliPath(unittest.TestCase):
     """Tests for _discover_cli_path()."""
+
+    def test_import_survives_blocked_installer(self) -> None:
+        """Exercise the actual startup assignment without reloading shared provider classes."""
+        script = r"""
+from pathlib import Path
+from unittest.mock import patch
+
+is_file = Path.is_file
+
+def block_codex(path: Path) -> bool:
+    if path.name in ('codex.exe', 'codex.cmd'):
+        raise OSError(0, 'blocked', 'private', 448)
+    return is_file(path)
+
+with patch('shutil.which', return_value=None), patch.object(Path, 'is_file', block_codex):
+    from usage_monitor.providers.codex.codex_cli import CODEX_CLI_PATH
+print(CODEX_CLI_PATH)
+"""
+        result = subprocess.run(
+            [sys.executable, '-c', script], cwd=Path(__file__).resolve().parents[1],
+            env={**os.environ, 'LOCALAPPDATA': r'C:\local', 'APPDATA': r'C:\roaming'},
+            capture_output=True, text=True, timeout=30, creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), r'C:\local\Programs\OpenAI\Codex\bin\codex.exe')
+        self.assertNotIn('private', result.stderr)
+
+    def test_blocked_cmd_sibling_still_allows_exe(self) -> None:
+        with patch('shutil.which', return_value=r'C:\bin\codex.ps1'), \
+             patch.object(Path, 'is_file', side_effect=[OSError(0, 'blocked', 'private', 448), True]):
+            self.assertEqual(codex_cli._discover_cli_path(), Path(r'C:\bin\codex.exe'))
 
     @patch('usage_monitor.providers.codex.codex_cli.shutil.which')
     def test_uses_which_when_found(self, mock_which):
@@ -225,6 +257,12 @@ class TestCliVersion(unittest.TestCase):
 
 
 class TestUpdateCli(unittest.TestCase):
+    def test_blocked_cli_skips_update(self) -> None:
+        with patch.object(Path, 'is_file', side_effect=OSError(0, 'blocked', 'private', 448)), \
+             patch.object(codex_cli, '_run_cli') as run:
+            self.assertEqual(update_cli(), CliUpdateResult(False, False, '', '', 'CLI not found'))
+        run.assert_not_called()
+
     def test_missing_cli(self):
         with TemporaryDirectory() as tmp, \
              patch.object(codex_cli, 'CODEX_CLI_PATH', Path(tmp) / 'missing.exe'):
@@ -308,6 +346,16 @@ class TestUpdateCli(unittest.TestCase):
 
 class TestFindInstallations(unittest.TestCase):
     """Tests for find_installations()."""
+
+    def test_blocked_cli_still_lists_ide_extensions(self) -> None:
+        with TemporaryDirectory() as tmp:
+            extension = Path(tmp) / 'openai.chatgpt-2.1.69-win32-x64'
+            extension.mkdir()
+            with patch.object(Path, 'is_file', side_effect=OSError(0, 'blocked', 'private', 448)), \
+                 patch.object(codex_cli, '_EXTENSION_DIRS', [('VS Code', Path(tmp))]), \
+                 patch.object(codex_cli, 'cli_version') as version:
+                self.assertEqual(find_installations(), [CodexInstallation('VS Code', '2.1.69', extension)])
+            version.assert_not_called()
 
     @patch('usage_monitor.providers.codex.codex_cli.cli_version', return_value='')
     @patch('usage_monitor.providers.codex.codex_cli.CODEX_CLI_PATH')

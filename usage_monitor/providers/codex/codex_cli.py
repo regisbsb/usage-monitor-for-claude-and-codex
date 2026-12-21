@@ -16,7 +16,7 @@ from pathlib import Path
 
 __all__ = [
     'CHANGELOG_URL', 'CODEX_CLI_PATH', 'PROJECT_URL', 'CliUpdateResult',
-    'CodexInstallation', 'cli_version', 'find_installations', 'update_cli',
+    'CodexInstallation', 'cli_version', 'find_cli_path', 'find_installations', 'update_cli',
 ]
 
 log = logging.getLogger(__name__)
@@ -34,32 +34,64 @@ _EXTENSION_PREFIX = 'openai.chatgpt-'
 _version_cache: dict[Path, tuple[float, str]] = {}
 
 
-def _discover_cli_path() -> Path:
-    """Discover the Codex CLI binary path without accessing credentials."""
-    found = shutil.which('codex')
+def _is_cli_file(path: Path) -> bool:
+    """Windows may block even a metadata probe of a CLI executable (WinError 448)."""
+    try:
+        return path.is_file()
+    except OSError:
+        return False
+
+
+def _installer_path(localappdata: str | Path) -> Path:
+    return Path(localappdata) / 'Programs' / 'OpenAI' / 'Codex' / 'bin' / 'codex.exe'
+
+
+def _search_cli_path(installer_path: Path | None) -> Path | None:
+    """Check PATH, the native installer and npm, skipping inaccessible candidates."""
+    try:
+        found = shutil.which('codex')
+    except OSError:
+        found = None
+
     if found:
         path = Path(found)
         if path.suffix.lower() == '.ps1':
             for extension in ('.cmd', '.exe'):
                 executable_sibling = path.with_suffix(extension)
-                if executable_sibling.is_file():
+                if _is_cli_file(executable_sibling):
                     return executable_sibling
         else:
             return path
 
-    localappdata = Path(os.environ.get('LOCALAPPDATA', Path.home() / 'AppData' / 'Local'))
-    installer_path = localappdata / 'Programs' / 'OpenAI' / 'Codex' / 'bin' / 'codex.exe'
-    if installer_path.is_file():
+    if installer_path is not None and _is_cli_file(installer_path):
         return installer_path
 
     appdata = os.environ.get('APPDATA')
     if appdata:
         for name in ('codex.cmd', 'codex.exe'):
             candidate = Path(appdata) / 'npm' / name
-            if candidate.is_file():
+            if _is_cli_file(candidate):
                 return candidate
 
-    return installer_path
+    return None
+
+
+def find_cli_path() -> Path | None:
+    """Locate the CLI for a new app-server launch.
+
+    Returns
+    -------
+    Path or None
+        The discovered executable, or None if no candidate was accessible.
+    """
+    localappdata = os.environ.get('LOCALAPPDATA')
+    return _search_cli_path(_installer_path(localappdata) if localappdata else None)
+
+
+def _discover_cli_path() -> Path:
+    """Keep the default installer path for later version and update checks."""
+    installer_path = _installer_path(os.environ.get('LOCALAPPDATA', Path.home() / 'AppData' / 'Local'))
+    return _search_cli_path(installer_path) or installer_path
 
 
 CODEX_CLI_PATH = _discover_cli_path()
@@ -88,7 +120,7 @@ class CliUpdateResult:
 def find_installations() -> list[CodexInstallation]:
     """Discover the native Codex CLI and common IDE extension installations."""
     results: list[CodexInstallation] = []
-    if CODEX_CLI_PATH.is_file():
+    if _is_cli_file(CODEX_CLI_PATH):
         version = cli_version(CODEX_CLI_PATH)
         if version:
             results.append(CodexInstallation('CLI', version, CODEX_CLI_PATH))
@@ -144,7 +176,7 @@ def cli_version(path: Path) -> str:
 
 def update_cli() -> CliUpdateResult:
     """Ask the installed Codex CLI to apply its latest supported update."""
-    if not CODEX_CLI_PATH.is_file():
+    if not _is_cli_file(CODEX_CLI_PATH):
         return CliUpdateResult(False, False, '', '', 'CLI not found')
 
     old_version = cli_version(CODEX_CLI_PATH)

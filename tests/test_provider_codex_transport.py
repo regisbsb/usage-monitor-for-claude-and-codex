@@ -64,37 +64,57 @@ class TestDiscoverCodexCommand(unittest.TestCase):
     """CLI discovery order: which -> LOCALAPPDATA installer -> npm -> error."""
 
     def test_which_hit_wins(self):
-        with patch('usage_monitor.providers.codex.app_server.shutil.which', return_value=r'C:\bin\codex.cmd'):
+        with patch('shutil.which', return_value=r'C:\bin\codex.cmd'):
             self.assertEqual(discover_codex_command(), [r'C:\bin\codex.cmd', 'app-server'])
 
     def test_ps1_shim_substituted_with_cmd_sibling(self):
-        with patch('usage_monitor.providers.codex.app_server.shutil.which', return_value=r'C:\bin\codex.ps1'), \
+        with patch('shutil.which', return_value=r'C:\bin\codex.ps1'), \
              patch.object(Path, 'is_file', lambda self: self.suffix.lower() == '.cmd'):
             self.assertEqual(discover_codex_command(), [r'C:\bin\codex.cmd', 'app-server'])
 
     def test_ps1_without_executable_sibling_falls_through(self):
         installer = r'C:\Users\u\AppData\Local\Programs\OpenAI\Codex\bin\codex.exe'
-        with patch('usage_monitor.providers.codex.app_server.shutil.which', return_value=r'C:\bin\codex.ps1'), \
+        with patch('shutil.which', return_value=r'C:\bin\codex.ps1'), \
              patch.dict('os.environ', {'LOCALAPPDATA': r'C:\Users\u\AppData\Local', 'APPDATA': r'C:\Users\u\AppData\Roaming'}), \
              patch.object(Path, 'is_file', lambda self: str(self) == installer):
             self.assertEqual(discover_codex_command(), [installer, 'app-server'])
 
     def test_localappdata_installer_fallback(self):
         installer = r'C:\Users\u\AppData\Local\Programs\OpenAI\Codex\bin\codex.exe'
-        with patch('usage_monitor.providers.codex.app_server.shutil.which', return_value=None), \
+        with patch('shutil.which', return_value=None), \
              patch.dict('os.environ', {'LOCALAPPDATA': r'C:\Users\u\AppData\Local', 'APPDATA': r'C:\Users\u\AppData\Roaming'}), \
              patch.object(Path, 'is_file', lambda self: str(self) == installer):
             self.assertEqual(discover_codex_command(), [installer, 'app-server'])
 
     def test_npm_fallback(self):
         npm_cmd = r'C:\Users\u\AppData\Roaming\npm\codex.cmd'
-        with patch('usage_monitor.providers.codex.app_server.shutil.which', return_value=None), \
+        with patch('shutil.which', return_value=None), \
              patch.dict('os.environ', {'LOCALAPPDATA': r'C:\Users\u\AppData\Local', 'APPDATA': r'C:\Users\u\AppData\Roaming'}), \
              patch.object(Path, 'is_file', lambda self: str(self) == npm_cmd):
             self.assertEqual(discover_codex_command(), [npm_cmd, 'app-server'])
 
+    def test_inaccessible_path_installer_and_npm_cmd_fall_through_to_npm_exe(self) -> None:
+        with patch('shutil.which', side_effect=OSError('blocked PATH')), \
+             patch.dict('os.environ', {'LOCALAPPDATA': r'C:\local', 'APPDATA': r'C:\roaming'}), \
+             patch.object(Path, 'is_file', side_effect=[OSError(0, 'blocked', 'private', 448), PermissionError(), True]):
+            self.assertEqual(discover_codex_command(), [r'C:\roaming\npm\codex.exe', 'app-server'])
+
+    def test_missing_localappdata_skips_native_installer(self) -> None:
+        with patch('shutil.which', return_value=None), \
+             patch.dict('os.environ', {'APPDATA': r'C:\roaming'}, clear=True), \
+             patch.object(Path, 'is_file', return_value=True):
+            self.assertEqual(discover_codex_command(), [r'C:\roaming\npm\codex.cmd', 'app-server'])
+
+    def test_fully_blocked_discovery_can_recover_on_next_attempt(self) -> None:
+        with patch('shutil.which', side_effect=[OSError('private'), r'C:\bin\codex.exe']), \
+             patch.dict('os.environ', {'LOCALAPPDATA': r'C:\local', 'APPDATA': r'C:\roaming'}), \
+             patch.object(Path, 'is_file', side_effect=OSError(0, 'blocked', 'private', 448)):
+            with self.assertRaisesRegex(CodexCliNotFound, '^codex CLI not found$'):
+                discover_codex_command()
+            self.assertEqual(discover_codex_command(), [r'C:\bin\codex.exe', 'app-server'])
+
     def test_not_found_raises(self):
-        with patch('usage_monitor.providers.codex.app_server.shutil.which', return_value=None), \
+        with patch('shutil.which', return_value=None), \
              patch.dict('os.environ', {'LOCALAPPDATA': r'C:\x', 'APPDATA': r'C:\y'}), \
              patch.object(Path, 'is_file', lambda self: False):
             with self.assertRaises(CodexCliNotFound):

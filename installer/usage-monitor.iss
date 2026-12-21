@@ -56,13 +56,12 @@ Root: HKCU; Subkey: "{#AppKey}"; Flags: uninsdeletekeyifempty
 Root: HKCU; Subkey: "{#AppKey}"; ValueType: string; ValueName: "InstallDir"; ValueData: "{app}"; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "{#AppKey}"; ValueType: dword; ValueName: "CheckForAppUpdates"; ValueData: "{code:UpdateChoice}"; Flags: uninsdeletevalue
 
-[Run]
-Filename: "{app}\{#ExeName}"; WorkingDir: "{app}"; Description: "Launch {#Product}"; Flags: postinstall nowait skipifsilent; Check: not IsUpdate
-Filename: "{app}\{#ExeName}"; WorkingDir: "{app}"; Parameters: "{code:RestartArguments}"; Flags: nowait dontlogparameters; Check: IsUpdate
-
 [Code]
 const
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
+
+var
+  LaunchCheck: TNewCheckBox;
 
 function IsUpdate: Boolean;
 var
@@ -99,11 +98,59 @@ begin
   end;
 end;
 
-function RestartArguments(Param: String): String;
+function RestartArguments: String;
 begin
   Result := '--claude-config-dir=' + QuotedDirectory('CLAUDE_CONFIG_DIR') +
     ' --codex-home=' + QuotedDirectory('CODEX_HOME');
   if GetEnv('USAGE_MONITOR_UPDATE_VERBOSE') = '1' then Result := Result + ' --verbose';
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (CurPageID <> wpFinished) or WizardSilent or IsUpdate or WizardForm.YesRadio.Visible then Exit;
+  LaunchCheck := TNewCheckBox.Create(WizardForm);
+  with LaunchCheck do begin
+    Parent := WizardForm.FinishedPage;
+    Left := WizardForm.RunList.Left;
+    Top := WizardForm.RunList.Top;
+    Width := WizardForm.RunList.Width;
+    Height := ScaleY(22);
+    Caption := 'Launch {#Product}';
+    Checked := True;
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Shell, Desktop, DesktopShell: Variant;
+  Target, Params, Directory: String;
+  ErrorCode: Integer;
+begin
+  if CurStep <> ssDone then Exit;
+  if IsUpdate then
+    Params := RestartArguments
+  else begin
+    if LaunchCheck = nil then Exit;
+    if not LaunchCheck.Checked then Exit;
+    Params := '';
+  end;
+  Directory := ExpandConstant('{app}');
+  Target := ExpandConstant('{app}\{#ExeName}');
+  { With PrivilegesRequired=lowest even postinstall children inherit Setup's
+    RedirectionGuard, which blocks the junction used by the standalone Codex CLI.
+    Ask the user's desktop to launch the monitor in its normal environment. }
+  try
+    Shell := CreateOleObject('Shell.Application');
+    { IShellWindows.Item requires an unsigned VT_UI4 to select SWC_DESKTOP. }
+    Desktop := Shell.Windows.Item(Cardinal(8));
+    DesktopShell := Desktop.Document.Application;
+    DesktopShell.ShellExecute(Target, Params, Directory, 'open', SW_SHOWNORMAL);
+    Exit;
+  except
+    Log('Desktop shell unavailable. Launching directly with Setup protections.');
+  end;
+  if not ExecAsOriginalUser(Target, Params, Directory, SW_SHOWNORMAL, ewNoWait, ErrorCode) then
+    SuppressibleMsgBox('Could not start {#Product}. Open it from the Start menu.', mbError, MB_OK, IDOK);
 end;
 
 { Probe the specific binary. A process with another configuration can have a

@@ -18,13 +18,14 @@ import json
 import logging
 import os
 import re
-import shutil
 import subprocess
 import threading
 import time
 from collections import deque
 from pathlib import Path
 from typing import Any, Callable, TypeVar
+
+from .codex_cli import find_cli_path
 
 __all__ = ['CHILD_TTL', 'INIT_TIMEOUT', 'RPC_TIMEOUT', 'AppServerTransport', 'CodexCliNotFound', 'RpcError', 'TransportError', 'discover_codex_command']
 
@@ -75,33 +76,12 @@ def discover_codex_command() -> list[str]:
     Raises
     ------
     CodexCliNotFound
-        If no codex binary exists in any known location.
+        If no codex binary is accessible in any known location.
     """
-    found = shutil.which('codex')
-    if found:
-        path = Path(found)
-        if path.suffix.lower() == '.ps1':
-            for extension in ('.cmd', '.exe'):
-                executable_sibling = path.with_suffix(extension)
-                if executable_sibling.is_file():
-                    return [str(executable_sibling), 'app-server']
-        else:
-            return [str(path), 'app-server']
-
-    localappdata = os.environ.get('LOCALAPPDATA')
-    if localappdata:
-        candidate = Path(localappdata) / 'Programs' / 'OpenAI' / 'Codex' / 'bin' / 'codex.exe'
-        if candidate.is_file():
-            return [str(candidate), 'app-server']
-
-    appdata = os.environ.get('APPDATA')
-    if appdata:
-        for name in ('codex.cmd', 'codex.exe'):
-            candidate = Path(appdata) / 'npm' / name
-            if candidate.is_file():
-                return [str(candidate), 'app-server']
-
-    raise CodexCliNotFound('codex CLI not found')
+    path = find_cli_path()
+    if path is None:
+        raise CodexCliNotFound('codex CLI not found')
+    return [str(path), 'app-server']
 
 
 class _JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):
